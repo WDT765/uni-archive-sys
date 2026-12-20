@@ -3,7 +3,7 @@
 const express = require('express');
 const router = express.Router();
 const jwt = require('jsonwebtoken');
-const { query } = require('../config/db');
+const db = require('../config/db');
 const { success, fail } = require('../utils/result');
 const { JWT_SECRET } = require('../middleware/auth');
 
@@ -20,7 +20,7 @@ router.post('/login', async (req, res) => {
     }
 
     // 查询用户表验证账号密码（密码明文对比，方便调试，不使用 bcrypt）
-    const [rows] = await query(
+    const [rows] = await db.query(
       'SELECT id, username, password FROM `user` WHERE username = ? LIMIT 1',
       [username]
     );

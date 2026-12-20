@@ -1,0 +1,21 @@
+# 依赖包
+node_modules/
+
+# 前端构建产物
+dist/
+.vite/
+
+# 测试覆盖率报告（CI 运行时生成）
+coverage/
+
+# 环境变量配置
+.env
+.env.local
+
+# 日志文件
+*.log
+logs/
+
+# 系统文件
+.DS_Store
+Thumbs.db
