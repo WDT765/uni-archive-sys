@@ -2,12 +2,22 @@
 const jwt = require('jsonwebtoken');
 const { fail } = require('../utils/result');
 
-// JWT 签名密钥（生产环境建议放到环境变量中）
-const JWT_SECRET = 'uni_archive_sys_secret';
+// 密钥与有效期支持环境变量覆盖；默认 24h，与前端 tokenExpire 约定一致
+const JWT_SECRET = process.env.JWT_SECRET || 'uni_archive_sys_secret';
+const JWT_EXPIRES = process.env.JWT_EXPIRES || '24h';
+const EXPIRE_MS = 24 * 60 * 60 * 1000;
 
-// 鉴权中间件：校验请求头中的 token，解析出用户信息挂到 req.user 上
+// 生成 token：必须携带 role，否则 requireRole 永远无法通过
+function signToken(user) {
+  return jwt.sign(
+    { id: user.id, username: user.username, role: user.role },
+    JWT_SECRET,
+    { expiresIn: JWT_EXPIRES }
+  );
+}
+
+// 鉴权中间件：校验 Authorization: Bearer <token>，解析结果挂到 req.user
 function authenticate(req, res, next) {
-  // 从 Authorization: Bearer <token> 中提取 token
   const authHeader = req.headers.authorization || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : authHeader;
 
@@ -16,15 +26,17 @@ function authenticate(req, res, next) {
   }
 
   try {
-    // 校验并解析 token，得到 { id, username, role }
     req.user = jwt.verify(token, JWT_SECRET);
     next();
   } catch (err) {
-    return fail(res, 'token 无效或已过期', 401);
+    if (err.name === 'TokenExpiredError') {
+      return fail(res, '登录已过期，请重新登录', 401);
+    }
+    return fail(res, 'token 无效，请重新登录', 401);
   }
 }
 
-// 角色权限中间件工厂：只允许指定角色访问，例如 requireRole('admin')
+// 角色权限中间件工厂：requireRole('admin') / requireRole('admin', 'teacher')
 function requireRole(...roles) {
   return (req, res, next) => {
     if (!req.user || !roles.includes(req.user.role)) {
@@ -34,4 +46,4 @@ function requireRole(...roles) {
   };
 }
 
-module.exports = { authenticate, requireRole, JWT_SECRET };
+module.exports = { authenticate, requireRole, signToken, JWT_SECRET, JWT_EXPIRES, EXPIRE_MS };

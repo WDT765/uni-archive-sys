@@ -1,119 +1,168 @@
 // 用户管理模块路由（前缀 /api/user）
-// 包含：新增 / 查询列表 / 修改 / 删除，全部需要 token 鉴权
+// 查询：登录即可（教师端需读取学生列表）；写操作：仅 admin
 const express = require('express');
 const router = express.Router();
 const { query } = require('../config/db');
 const { success, fail } = require('../utils/result');
-const { authenticate } = require('../middleware/auth');
+const { authenticate, requireRole } = require('../middleware/auth');
+const { hashPassword } = require('../utils/password');
 
-// 所有用户管理接口统一挂载鉴权中间件
 router.use(authenticate);
 
-// ==================== 新增用户 POST /api/user ====================
-// 入参：username、password、nickname、phone，username 不能重复，返回数据剔除 password
-router.post('/', async (req, res) => {
+// 数据库行 → 前端驼峰 VO（与 SystemUser.vue 字段对齐）
+async function writeOpLog(req, type, content) {
   try {
-    const { username, password, nickname, phone } = req.body || {};
-
-    // 必填参数校验
-    if (!username || !password) {
-      return fail(res, 'username 和 password 为必填项', 400);
-    }
-
-    // 校验 username 不能重复
-    const [exist] = await query(
-      'SELECT id FROM `user` WHERE username = ? LIMIT 1',
-      [username]
+    await query(
+      'INSERT INTO operation_log (user_name, role, type, content, ip) VALUES (?, ?, ?, ?, ?)',
+      [req.user.username, req.user.role || '', type, content, req.ip || '']
     );
-    if (exist.length > 0) {
-      return fail(res, '用户名已存在', 400);
-    }
-
-    // 插入新用户
-    const [result] = await query(
-      'INSERT INTO `user` (username, password, nickname, phone) VALUES (?, ?, ?, ?)',
-      [username, String(password), nickname || '', phone || '']
-    );
-
-    // 返回数据剔除 password 字段
-    return success(res, {
-      id: result.insertId,
-      username,
-      nickname: nickname || '',
-      phone: phone || ''
-    }, '新增用户成功');
-  } catch (err) {
-    console.error('新增用户异常:', err);
-    return fail(res, '服务器异常', 500);
+  } catch (error) {
+    console.error('写操作日志失败:', error.message);
   }
-});
+}
+
+function toVO(row) {
+  return {
+    id: row.id,
+    username: row.username,
+    name: row.real_name,
+    realName: row.real_name,
+    role: row.role,
+    studentNo: row.student_no,
+    gender: row.gender,
+    department: row.department,
+    major: row.major,
+    className: row.class_name,
+    teacherNo: row.teacher_no,
+    title: row.title,
+    phone: row.phone,
+    email: row.email,
+    status: row.status,
+    createTime: row.create_time
+  };
+}
 
 // ==================== 查询用户列表 GET /api/user ====================
-// 返回全部用户列表，结果中不返回 password
+// 支持：username / name / dept / role / status / page / size
 router.get('/', async (req, res) => {
   try {
-    // 只查询需要的字段，password 不返回
+    const { username = '', name = '', dept = '', role = '', status = '' } = req.query;
+    const page = Math.max(parseInt(req.query.page) || 1, 1);
+    const size = Math.max(parseInt(req.query.size) || 10, 1);
+    const offset = (page - 1) * size;
+
+    const where = [];
+    const params = [];
+    if (username) { where.push('username LIKE ?'); params.push(`%${username}%`); }
+    if (name) { where.push('real_name LIKE ?'); params.push(`%${name}%`); }
+    if (dept) { where.push('department LIKE ?'); params.push(`%${dept}%`); }
+    if (role) { where.push('role = ?'); params.push(role); }
+    if (status) { where.push('status = ?'); params.push(status); }
+    const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+
+    const [countRows] = await query(`SELECT COUNT(*) AS total FROM user ${whereSql}`, params);
     const [rows] = await query(
-      'SELECT id, username, nickname, phone FROM `user` ORDER BY id ASC'
+      `SELECT id, username, real_name, role, student_no, gender, department, major,
+              class_name, teacher_no, title, phone, email, status, create_time
+       FROM user ${whereSql} ORDER BY id ASC LIMIT ? OFFSET ?`,
+      [...params, size, offset]
     );
 
-    return success(res, { list: rows, total: rows.length });
+    return success(res, {
+      list: rows.map(toVO),
+      total: countRows[0].total,
+      page,
+      size
+    });
   } catch (err) {
     console.error('查询用户列表异常:', err);
     return fail(res, '服务器异常', 500);
   }
 });
 
-// ==================== 修改用户 PUT /api/user/:id ====================
-// 入参：nickname、phone，支持只传其中一项局部更新
-router.put('/:id', async (req, res) => {
+// ==================== 新增用户 POST /api/user ====================（仅 admin）
+router.post('/', requireRole('admin'), async (req, res) => {
+  const { username, password, name, realName, role = 'user', studentNo, className,
+          department, major, phone, email, status = 'enabled' } = req.body || {};
+  if (!username || !password) {
+    return fail(res, 'username 和 password 为必填项', 400);
+  }
   try {
-    const { id } = req.params;
-    const { nickname, phone } = req.body || {};
+    const [exist] = await query('SELECT id FROM user WHERE username = ? LIMIT 1', [username]);
+    if (exist.length > 0) return fail(res, '用户名已存在', 400);
 
-    // 检查用户是否存在
-    const [exist] = await query('SELECT id FROM `user` WHERE id = ? LIMIT 1', [id]);
-    if (exist.length === 0) {
-      return fail(res, '用户不存在', 404);
-    }
-
-    // 拼接需要更新的字段，支持只传其中一项
-    const fields = [];
-    const params = [];
-    if (nickname !== undefined) { fields.push('nickname = ?'); params.push(nickname); }
-    if (phone !== undefined) { fields.push('phone = ?'); params.push(phone); }
-
-    if (fields.length === 0) {
-      return fail(res, 'nickname 和 phone 至少传一个', 400);
-    }
-
-    params.push(id);
-    await query(`UPDATE \`user\` SET ${fields.join(', ')} WHERE id = ?`, params);
-
-    // 返回更新后的用户信息（剔除 password）
-    const [rows] = await query(
-      'SELECT id, username, nickname, phone FROM `user` WHERE id = ? LIMIT 1',
-      [id]
+    const [result] = await query(
+      `INSERT INTO user (username, password, real_name, role, student_no, class_name,
+                         department, major, phone, email, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [username, hashPassword(password), realName || name || '', role, studentNo || '',
+       className || '', department || '', major || '', phone || '', email || '', status]
     );
+    await writeOpLog(req, '新增账号', `新增账号【${username} / ${realName || name || ''}】`);
+    return success(res, { id: result.insertId, username }, '新增用户成功');
+  } catch (err) {
+    console.error('新增用户异常:', err);
+    return fail(res, '服务器异常', 500);
+  }
+});
 
-    return success(res, rows[0], '修改成功');
+// ==================== 修改用户 PUT /api/user/:id ====================（仅 admin）
+router.put('/:id', requireRole('admin'), async (req, res) => {
+  const { id } = req.params;
+  const body = req.body || {};
+  const map = {
+    name: 'real_name', realName: 'real_name', role: 'role', studentNo: 'student_no',
+    className: 'class_name', department: 'department', major: 'major',
+    phone: 'phone', email: 'email', status: 'status', gender: 'gender'
+  };
+  const fields = [];
+  const params = [];
+  for (const key of Object.keys(map)) {
+    if (body[key] !== undefined) {
+      fields.push(`${map[key]} = ?`);
+      params.push(body[key]);
+    }
+  }
+  if (fields.length === 0) return fail(res, '没有需要更新的字段', 400);
+
+  try {
+    const [exist] = await query('SELECT id FROM user WHERE id = ? LIMIT 1', [id]);
+    if (exist.length === 0) return fail(res, '用户不存在', 404);
+    await query(`UPDATE user SET ${fields.join(', ')} WHERE id = ?`, [...params, id]);
+    const [rows] = await query('SELECT * FROM user WHERE id = ? LIMIT 1', [id]);
+    await writeOpLog(req, '编辑账号', `编辑账号【${rows[0].username} / ${rows[0].real_name}】`);
+    return success(res, toVO(rows[0]), '修改成功');
   } catch (err) {
     console.error('修改用户异常:', err);
     return fail(res, '服务器异常', 500);
   }
 });
 
-// ==================== 删除用户 DELETE /api/user/:id ====================
-router.delete('/:id', async (req, res) => {
+// ==================== 重置密码 POST /api/user/:id/reset-password ====================
+router.post('/:id/reset-password', requireRole('admin'), async (req, res) => {
+  const { id } = req.params;
+  const password = req.body?.password || '123456';
   try {
-    const { id } = req.params;
+    const [result] = await query('UPDATE user SET password = ? WHERE id = ?', [hashPassword(password), id]);
+    if (result.affectedRows === 0) return fail(res, '用户不存在', 404);
+    await writeOpLog(req, '重置密码', `重置账号【${id}】密码`);
+    return success(res, { id: Number(id) }, '密码已重置');
+  } catch (err) {
+    console.error('重置密码异常:', err);
+    return fail(res, '服务器异常', 500);
+  }
+});
 
-    const [result] = await query('DELETE FROM `user` WHERE id = ?', [id]);
+// ==================== 删除用户 DELETE /api/user/:id ====================（仅 admin）
+router.delete('/:id', requireRole('admin'), async (req, res) => {
+  const { id } = req.params;
+  try {
+    const [rows] = await query('SELECT username FROM user WHERE id = ? LIMIT 1', [id]);
+    if (rows.length === 0) return fail(res, '用户不存在', 404);
+    if (rows[0].username === 'admin') return fail(res, '超级管理员不可删除', 403);
 
-    if (result.affectedRows === 0) {
-      return fail(res, '用户不存在', 404);
-    }
-
+    await query('DELETE FROM user WHERE id = ?', [id]);
+    await writeOpLog(req, '删除账号', `删除账号【${rows[0].username}】`);
     return success(res, { id: Number(id) }, '删除成功');
   } catch (err) {
     console.error('删除用户异常:', err);
