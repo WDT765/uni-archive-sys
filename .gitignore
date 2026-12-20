@@ -5,6 +5,9 @@ node_modules/
 dist/
 .vite/
 
+# 测试覆盖率报告（CI 运行时生成）
+coverage/
+
 # 环境变量配置
 .env
 .env.local

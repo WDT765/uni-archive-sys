@@ -1,0 +1,38 @@
+name: SonarCloud 分析与覆盖率
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  sonar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 安装 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: 安装后端依赖
+        run: npm ci --prefix backend
+
+      - name: 运行后端测试并生成覆盖率
+        run: npm run coverage --prefix backend
+
+      - name: 安装前端依赖（兼容旧 peer 约束）
+        run: npm ci --prefix frontend --legacy-peer-deps
+
+      - name: 运行前端测试并生成覆盖率
+        run: npm run coverage --prefix frontend
+
+      - name: 上传 SonarCloud 分析结果
+        uses: SonarSource/sonarcloud-github-action@master
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
