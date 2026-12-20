@@ -1,24 +1,25 @@
-# 阶段1登录自动化测试（Playwright）使用说明
+# 登录自动化测试（Playwright）使用说明
 
-> 约束声明：本目录下脚本为**独立测试脚本**，仅位于 `test` 目录内，不修改前端源码、后端代码、SQL 文件；只验证阶段1登录跳转与路由守卫两个核心场景，不做档案相关操作。
+> **【已更新：前后端联调完成】** 本目录下的 `tests/login.spec.js` 是**阶段1遗留脚本**，断言仍基于当时的模拟登录与 `/archive` 跳转。当前登录已对接后端 `POST /api/auth/login` 并增加前端验证码，管理员成功登录跳转 `/dashboard`，因此 TC-LOGIN-001 直接运行可能失败；TC-LOGIN-005（路由守卫）仍然有效。本次仅更新文档，未修改测试脚本或业务代码。
+
+> 约束声明：本目录下脚本为**独立测试脚本**，不修改前端源码、后端代码、SQL 文件；只验证登录跳转与路由守卫两个场景，不做档案相关操作。
 
 ## 一、覆盖场景
 
-| 用例ID | 场景 | 断言要点 |
-|---|---|---|
-| TC-LOGIN-001 | 输入非空账号密码，登录成功跳转 | 登录后 URL 跳转到 `/archive`，页面无白屏 |
-| TC-LOGIN-005 | 未登录直接访问 `/archive`，被路由守卫拦截 | URL 不停留在 `/archive`，回到登录页并展示登录表单 |
+| 用例ID | 场景 | 脚本断言要点 | 当前实际情况 |
+|---|---|---|---|
+| TC-LOGIN-001 | 输入账号密码，登录成功跳转 | 跳转到 `/archive`，页面无白屏 | 旧断言；现需输入验证码，admin 跳转 `/dashboard` |
+| TC-LOGIN-005 | 未登录直接访问 `/archive`，被路由守卫拦截 | URL 不停留在 `/archive`，回到登录页并展示登录表单 | 仍适用 |
 
 ## 二、前置条件
 
-1. 前端分支 `feature-wang-qing-frontend` 已启动：
+1. 前后端均已启动（当前工作区代码，不再依赖旧分支）：
    ```bash
-   cd frontend
-   npm install
-   npm run dev
+   cd backend && npm install && npm run dev    # http://localhost:3000
+   cd frontend && npm install && npm run dev   # http://localhost:5173
    ```
-   确认浏览器可访问 http://localhost:5173
-2. 登录方式为模拟假登录（账号、密码非空即登录成功）。
+   确认浏览器可访问 http://localhost:5173，且 `http://localhost:3000/api/health` 正常。
+2. 登录方式已改为真实后端校验：管理员 `admin / 123456`，另有教师 `teacher` 与学生 `guoyatong` 等账号；验证码由登录页前端生成并校验，按页面显示输入 4 位字符。详见根 [`README.md`](../README.md)。
 
 ## 三、安装（首次执行，在 test 目录内）
 
@@ -44,14 +45,15 @@ npm run report         # 运行结束后查看 HTML 测试报告
 
 - 脚本位置：`test/tests/login.spec.js`
 - 配置位置：`test/playwright.config.js`（`baseURL` 固定为 `http://localhost:5173`）
-- **选择器兼容策略**：由于登录页由前端同学实现，具体 DOM 结构未定，脚本对账号输入框、密码输入框、登录按钮均写了多重备选选择器（placeholder 含"账号/用户名"、`input[type="password"]`、按钮文案"登录/登 录/Login"等），按顺序尝试取第一个可见元素。
-- 若实际页面结构与备选选择器均不匹配导致用例失败，**只允许修改 `test/tests/login.spec.js` 中的选择器数组**，不改前端任何代码。
+- **选择器兼容策略**：脚本对账号输入框、密码输入框、登录按钮写了多重备选选择器（placeholder 含"账号/用户名"、`input[type="password"]`、按钮文案"登录/登 录/Login"等），按顺序尝试取第一个可见元素。
+- 当前登录页还需填写前端验证码、成功后 admin 跳转 `/dashboard`；如需让 TC-LOGIN-001 通过，后续应补充验证码输入并更新跳转断言。本次更新仅修正文档，**未修改测试脚本或前端代码**。
 
 ## 六、常见问题
 
 | 现象 | 处理 |
 |---|---|
 | `ECONNREFUSED` 连接失败 | 确认前端 dev server 已启动且端口为 5173 |
-| 场景1卡在"找不到账号输入框" | 登录页路由可能不是根路径，把 `page.goto('/')` 改为实际登录路由 |
-| 场景2误报失败 | 确认路由守卫基于 localStorage/sessionStorage/cookie 判断登录态；若用其他机制（如内存变量），需联系前端说明守卫实现方式后调整脚本等待逻辑 |
+| 场景1卡在"找不到账号输入框" | 确认前端 dev server 已启动，登录页路由为 `/login`（根路径会重定向） |
+| 场景1填写账号密码后未跳转 | 当前需输入页面验证码；成功后 admin 跳 `/dashboard`、teacher 跳 `/teacher/home`、user 跳 `/student-dashboard`，脚本旧断言 `/archive` 已不适用 |
+| 场景2误报失败 | 路由守卫读取 localStorage 的 `token` / `tokenExpire` / `userRole`；若用其他机制需相应调整脚本等待逻辑 |
 | 浏览器内核下载慢 | 可设置镜像：`set PLAYWRIGHT_DOWNLOAD_HOST=https://npmmirror.com/mirrors/playwright` 后重试安装 |
